@@ -1,5 +1,5 @@
 // ── Config ──
-const API_URL = 'https://phishguard-i769.onrender.com/analyze';
+const API_URL = 'https://sac-red-phishguard.hf.space/analyze';
 
 // ── State ──
 let lastEmailId = null;
@@ -8,6 +8,11 @@ let bannerInjected = false;
 // ── Main: watch Gmail for email opens ──
 function watchForEmailOpen() {
   const observer = new MutationObserver(() => {
+    // Stop observing if extension context is gone (e.g. after reload/update)
+    if (!chrome?.runtime?.id) {
+      observer.disconnect();
+      return;
+    }
     const emailId = getCurrentEmailId();
     if (emailId && emailId !== lastEmailId) {
       lastEmailId = emailId;
@@ -65,21 +70,15 @@ function injectBanner(result) {
   banner.id = 'phishguard-banner';
   banner.style.cssText = `
     position: fixed;
-    top: 16px;
-    right: 16px;
-    z-index: 99999;
-    background: ${c.bg};
-    border: 1px solid ${c.border};
-    border-radius: 4px;
-    padding: 12px 16px;
-    font-family: 'IBM Plex Mono', monospace;
-    font-size: 12px;
-    min-width: 280px;
-    max-width: 340px;
+    top: 16px; right: 16px; z-index: 99999;
+    background: ${c.bg}; border: 1px solid ${c.border};
+    border-radius: 4px; padding: 12px 16px;
+    font-family: 'IBM Plex Mono', monospace; font-size: 12px;
+    min-width: 280px; max-width: 340px;
     box-shadow: 0 4px 20px rgba(0,0,0,0.4);
   `;
 
-  // Header row
+  // Header
   const header = document.createElement('div');
   header.style.cssText = 'display:flex; align-items:center; justify-content:space-between; margin-bottom:6px;';
 
@@ -105,14 +104,18 @@ function injectBanner(result) {
   score.style.cssText = 'color:#888; font-size:11px; margin-bottom:8px;';
   score.textContent = `Risk score: ${result.score}/100`;
 
-  // Signals
+  // Top 2 signals — prefer rule-based ones
   const signals = document.createElement('div');
-  signals.style.cssText = 'color:#666; font-size:10px; line-height:1.5;';
-  signals.innerHTML = result.reasons.slice(0, 2).map(r =>
-    r.replace(/^[\u{1F000}-\u{1FFFF}⚠🔗📧🤖🧠·]\uFE0F?\s*/u, '')
+  signals.style.cssText = 'color:#666; font-size:10px; line-height:1.6;';
+  const topSignals = result.reasons
+    .filter(r => !r.startsWith('🤖') && !r.startsWith('🧠'))
+    .slice(0, 2);
+  const displaySignals = topSignals.length > 0 ? topSignals : result.reasons.slice(0, 2);
+  signals.innerHTML = displaySignals.map(r =>
+    '· ' + r.replace(/^[\u{1F000}-\u{1FFFF}⚠🔗📧🤖🧠·]\uFE0F?\s*/u, '')
   ).join('<br>');
 
-  // Hint to open popup
+  // Hint
   const hint = document.createElement('div');
   hint.style.cssText = `margin-top:8px; padding-top:8px; border-top:1px solid ${c.border}; color:#4a6080; font-size:10px;`;
   hint.textContent = 'Click the PhishGuard icon to chat with AI →';
@@ -120,21 +123,31 @@ function injectBanner(result) {
   banner.appendChild(header);
   banner.appendChild(verdict);
   banner.appendChild(score);
-  banner.appendChild(signals);
+  if (displaySignals.length > 0) banner.appendChild(signals);
   banner.appendChild(hint);
 
   document.body.appendChild(banner);
 
-  // Auto-dismiss safe emails after 4 seconds
-  if (result.color === 'green') {
-    setTimeout(() => banner.remove(), 4000);
-  }
+  // Auto-dismiss after 10 seconds
+  setTimeout(() => banner.remove(), 10000);
 }
 
 // ── Analyze the current open email ──
 async function analyzeCurrentEmail() {
   if (bannerInjected) return;
 
+  // Check if extension is enabled
+  if (typeof chrome !== 'undefined' && chrome.storage) {
+    chrome.storage.local.get(['enabled'], (data) => {
+      if (data.enabled === false) return;
+      runAnalysis();
+    });
+  } else {
+    runAnalysis();
+  }
+}
+
+async function runAnalysis() {
   const emailText = getEmailContent();
   if (!emailText || emailText.length < 50) return;
 
@@ -164,9 +177,14 @@ async function analyzeCurrentEmail() {
     if (typeof chrome !== 'undefined' && chrome.storage) {
       chrome.storage.local.set({ lastResult: result, lastEmail: emailText });
     }
+
     injectBanner(result);
 
   } catch (err) {
+    // Silently ignore invalidated context — means extension was reloaded
+    if (err.message && err.message.includes('Extension context invalidated')) {
+      return;
+    }
     console.error('PhishGuard error:', err);
     removeBanner();
   } finally {

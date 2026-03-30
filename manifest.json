@@ -10,8 +10,8 @@
   ],
   "host_permissions": [
     "https://mail.google.com/*",
-    "https://phishguard-i769.onrender.com/*"
-  ],
+    "https://sac-red-phishguard.hf.space/*"
+],
   "content_scripts": [
     {
       "matches": ["https://mail.google.com/*"],
